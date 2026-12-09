@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [tool.poetry]
 name = "llnl-thicket"
-version = "2026.1.1"
+version = "2026.2.0"
 description = "A Python-based toolkit for analyzing ensemble performance data."
 license = "MIT"
 
