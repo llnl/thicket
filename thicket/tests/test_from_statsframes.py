@@ -6,7 +6,7 @@
 import pytest
 
 import thicket as th
-from thicket.utils import DuplicateValueError
+from thicket.utils import DuplicateValueError, FILLED_COLUMN
 
 
 def test_single_trial(mpi_scaling_cali, intersection, fill_perfdata):
@@ -87,7 +87,9 @@ def test_multi_trial(
             [list(gb.values())[0], list(gb.values())[0]], metadata_key="tuning"
         )
 
+    # Rows added by fill_perfdata are marked in an extra column (see #217).
+    data = stk.dataframe.drop(columns=FILLED_COLUMN, errors="ignore")
     if intersection:
-        assert stk.dataframe.shape == (192, 2)
+        assert data.shape == (192, 2)
     else:
-        assert stk.dataframe.shape == (222, 2)
+        assert data.shape == (222, 2)

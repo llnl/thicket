@@ -7,6 +7,8 @@ from collections import defaultdict
 
 import pandas as pd
 
+from .utils import FILLED_COLUMN, _filled_mask
+
 
 class GroupBy(dict):
     def __init__(self, by=None, *args, **kwargs):
@@ -99,6 +101,11 @@ class GroupBy(dict):
         agg_cols = list(tk_c.dataframe.select_dtypes(include="number").columns)
         # other_cols is agg_cols complement
         other_cols = list(tk_c.dataframe.select_dtypes(exclude="number").columns)
+        # The filled-row marker is aggregated separately below, since its value can
+        # differ between the profiles of a group.
+        has_marker = FILLED_COLUMN in other_cols
+        if has_marker:
+            other_cols.remove(FILLED_COLUMN)
 
         # Make new profile and profile_mapping
         new_profile_label_mapping_df = (
@@ -184,12 +191,33 @@ class GroupBy(dict):
         # Create new df with other columns
         all_cols = perf_indices.copy()
         all_cols.extend(other_cols)
+        # Filled rows hold no values (NaN), so leave them out here. Otherwise a group
+        # with both filled and real rows for a node yields two rows for that node.
+        src_df = tk_c.dataframe
+        if has_marker:
+            src_df = src_df[~_filled_mask(src_df)]
         other_df = (
-            tk_c.dataframe.reset_index()[all_cols]
+            src_df.reset_index()[all_cols]
             .drop_duplicates(all_cols)
             .set_index(perf_indices)
         )
         agg_df = agg_df.merge(right=other_df, how="left", on=perf_indices)
+        # A node filled in every profile of the group has no source row; its name is
+        # still known.
+        if "name" in agg_df.columns:
+            agg_df["name"] = [
+                n.frame["name"] for n in agg_df.index.get_level_values("node")
+            ]
+        if has_marker:
+            # An aggregated row is filled only if the node is missing from every
+            # profile in the group.
+            filled_df = (
+                _filled_mask(tk_c.dataframe)
+                .groupby(perf_indices)
+                .all()
+                .to_frame(FILLED_COLUMN)
+            )
+            agg_df = agg_df.merge(right=filled_df, how="left", on=perf_indices)
 
         # Set other attributes
         tk_c.dataframe = agg_df
