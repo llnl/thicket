@@ -8,4 +8,4 @@ comment:
   require_changes: false
   require_base: false
   require_head: true
-  after_n_builds: 4
+  after_n_builds: 3
