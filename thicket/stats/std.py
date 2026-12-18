@@ -3,12 +3,14 @@
 #
 # SPDX-License-Identifier: MIT
 
+import numpy as np
+
 from ..utils import verify_thicket_structures
 from .stats_utils import cache_stats_op
 
 
 @cache_stats_op
-def std(thicket, columns=None):
+def std(thicket, columns=None, ddof=1):
     """Calculate the standard deviation for each node in the performance data table.
 
     Designed to take in a thicket, and append one or more columns to the aggregated
@@ -21,6 +23,10 @@ def std(thicket, columns=None):
         columns (list): List of hardware/timing metrics to perform standard deviation
             calculation on. Note, if using a columnar_joined thicket a list of tuples
             must be passed in with the format (column index, column name).
+        ddof (int): Delta degrees of freedom. The divisor used in the calculation is
+            N - ddof, where N is the number of profiles for a node. Defaults to 1,
+            the sample standard deviation, which is NaN for nodes with a single profile. Use
+            ddof=0 for the population standard deviation, which is 0 for a single profile.
 
     Returns:
         (list): returns a list of output statsframe column names
@@ -30,13 +36,21 @@ def std(thicket, columns=None):
             "To see a list of valid columns, run 'Thicket.performance_cols'."
         )
 
+    if isinstance(ddof, bool) or not isinstance(ddof, (int, np.integer)) or ddof < 0:
+        raise ValueError(f"ddof must be a non-negative integer, got {ddof!r}.")
+
     verify_thicket_structures(thicket.dataframe, index=["node"], columns=columns)
 
     output_column_names = []
 
     # thicket object without columnar index
     if thicket.dataframe.columns.nlevels == 1:
-        df = thicket.dataframe[columns].reset_index().groupby("node").agg("std")
+        df = (
+            thicket.dataframe[columns]
+            .reset_index()
+            .groupby("node")
+            .agg("std", ddof=ddof)
+        )
         for column in columns:
             output_column_names.append(column + "_std")
             thicket.statsframe.dataframe[column + "_std"] = df[column]
@@ -48,7 +62,12 @@ def std(thicket, columns=None):
                 thicket.statsframe.inc_metrics.append(column + "_std")
     # columnar joined thicket object
     else:
-        df = thicket.dataframe[columns].reset_index(level=1).groupby("node").agg("std")
+        df = (
+            thicket.dataframe[columns]
+            .reset_index(level=1)
+            .groupby("node")
+            .agg("std", ddof=ddof)
+        )
         for idx, column in columns:
             output_column_names.append((idx, column + "_std"))
             thicket.statsframe.dataframe[(idx, column + "_std")] = df[(idx, column)]

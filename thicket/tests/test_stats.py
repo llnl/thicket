@@ -343,6 +343,89 @@ def test_aggregation_values(
             ] == pytest.approx(expected, nan_ok=True)
 
 
+@pytest.mark.parametrize("ddof", [0, 1, 2])
+def test_std_variance_ddof(rajaperf_seq_O3_1M_cali, intersection, fill_perfdata, ddof):
+    """Check std and variance values against NumPy for different ddof values."""
+    th_ens = th.Thicket.from_caliperreader(
+        rajaperf_seq_O3_1M_cali,
+        intersection=intersection,
+        fill_perfdata=fill_perfdata,
+        disable_tqdm=True,
+    )
+    column = "Min time/rank"
+    th.stats.std(th_ens, columns=[column], ddof=ddof)
+    th.stats.variance(th_ens, columns=[column], ddof=ddof)
+
+    for node in th_ens.statsframe.dataframe.index:
+        values = th_ens.dataframe.loc[node, column].to_numpy()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            expected_std = np.nanstd(values, ddof=ddof)
+            expected_var = np.nanvar(values, ddof=ddof)
+        assert th_ens.statsframe.dataframe.loc[node, f"{column}_std"] == pytest.approx(
+            expected_std, nan_ok=True
+        )
+        assert th_ens.statsframe.dataframe.loc[node, f"{column}_var"] == pytest.approx(
+            expected_var, nan_ok=True
+        )
+
+
+def test_std_variance_single_profile(rajaperf_seq_O3_1M_cali):
+    """Sample std/variance of one profile is NaN; population std/variance is 0."""
+    th_single = th.Thicket.from_caliperreader(
+        rajaperf_seq_O3_1M_cali[0], disable_tqdm=True
+    )
+    column = "Min time/rank"
+
+    # Default (sample, ddof=1): undefined for a single value
+    th.stats.std(th_single, columns=[column])
+    th.stats.variance(th_single, columns=[column])
+    assert th_single.statsframe.dataframe[f"{column}_std"].isna().all()
+    assert th_single.statsframe.dataframe[f"{column}_var"].isna().all()
+
+    # Population (ddof=0): zero spread for a single value
+    th.stats.std(th_single, columns=[column], ddof=0)
+    th.stats.variance(th_single, columns=[column], ddof=0)
+    assert (th_single.statsframe.dataframe[f"{column}_std"] == 0).all()
+    assert (th_single.statsframe.dataframe[f"{column}_var"] == 0).all()
+
+    # ddof is recorded so cached stats operations are re-run the same way
+    assert th_single.statsframe_ops_cache[th.stats.std.__wrapped__][
+        f"{column}_std"
+    ] == ((), {"columns": [column], "ddof": 0})
+
+
+def test_std_variance_ddof_columnar_join(thicket_axis_columns):
+    thicket_list, thicket_list_cp, combined_th = thicket_axis_columns
+    idx = combined_th.dataframe.columns.levels[0][0]
+    column = (idx, "Min time/rank")
+    th.stats.std(combined_th, columns=[column], ddof=0)
+    th.stats.variance(combined_th, columns=[column], ddof=0)
+
+    for node in combined_th.statsframe.dataframe.index:
+        values = combined_th.dataframe.loc[node, column].to_numpy()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            expected_std = np.nanstd(values, ddof=0)
+            expected_var = np.nanvar(values, ddof=0)
+        assert combined_th.statsframe.dataframe.loc[
+            node, (idx, "Min time/rank_std")
+        ] == pytest.approx(expected_std, nan_ok=True)
+        assert combined_th.statsframe.dataframe.loc[
+            node, (idx, "Min time/rank_var")
+        ] == pytest.approx(expected_var, nan_ok=True)
+
+
+@pytest.mark.parametrize("ddof", [-1, 0.5, "0", True, None])
+def test_std_variance_invalid_ddof(rajaperf_seq_O3_1M_cali, ddof):
+    th_single = th.Thicket.from_caliperreader(
+        rajaperf_seq_O3_1M_cali[0], disable_tqdm=True
+    )
+    for stats_func in (th.stats.std, th.stats.variance):
+        with pytest.raises(ValueError, match="ddof"):
+            stats_func(th_single, columns=["Min time/rank"], ddof=ddof)
+
+
 def test_percentiles(rajaperf_seq_O3_1M_cali, intersection, fill_perfdata):
     th_ens = th.Thicket.from_caliperreader(
         rajaperf_seq_O3_1M_cali,
