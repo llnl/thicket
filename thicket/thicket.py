@@ -32,7 +32,7 @@ from thicket.query import (
 import tqdm
 
 from thicket.ensemble import Ensemble
-from thicket.utils import _fill_perfdata
+from thicket.utils import FILLED_COLUMN, _fill_perfdata, _filled_mask
 
 try:
     from .ncu import NCUReader
@@ -313,7 +313,7 @@ class Thicket(GraphFrame):
                 `.cali` or JSON-split format, or an open file object to read one
             query (str): cali-query in CalQL format
             intersection (bool): whether to perform intersection or union (default)
-            fill_perfdata (bool): whether to fill missing performance data with NaNs
+            fill_perfdata (bool): whether to fill missing performance data with NaNs. Filled rows get the node's name in "name" and True in the "_filled" column.
             disable_tqdm (bool): whether to display tqdm progress bar
         """
         return Thicket.reader_dispatch(
@@ -335,7 +335,7 @@ class Thicket(GraphFrame):
         Arguments:
             dirname (str): parent directory of an HPCToolkit experiment.xml file
             intersection (bool): whether to perform intersection or union (default)
-            fill_perfdata (bool): whether to fill missing performance data with NaNs
+            fill_perfdata (bool): whether to fill missing performance data with NaNs. Filled rows get the node's name in "name" and True in the "_filled" column.
             disable_tqdm (bool): whether to display tqdm progress bar
 
         Returns:
@@ -485,7 +485,7 @@ class Thicket(GraphFrame):
             filename_or_caliperreader (str or CaliperReader): name of a Caliper output
                 file in `.cali` format, or a CaliperReader object
             intersection (bool): whether to perform intersection or union (default)
-            fill_perfdata (bool): whether to fill missing performance data with NaNs
+            fill_perfdata (bool): whether to fill missing performance data with NaNs. Filled rows get the node's name in "name" and True in the "_filled" column.
             disable_tqdm (bool): whether to display tqdm progress bar
             node_ordering (bool): whether to apply node ordering to the graph
         """
@@ -512,7 +512,7 @@ class Thicket(GraphFrame):
         Arguments:
             filename (str): name of a timemory json file
             intersection (bool): whether to perform intersection or union (default)
-            fill_perfdata (bool): whether to fill missing performance data with NaNs
+            fill_perfdata (bool): whether to fill missing performance data with NaNs. Filled rows get the node's name in "name" and True in the "_filled" column.
             disable_tqdm (bool): whether to display tqdm progress bar
         """
         return Thicket.reader_dispatch(
@@ -534,7 +534,7 @@ class Thicket(GraphFrame):
         Arguments:
             filename (str): name of a PerfFlowAspect output file in .pfw format
             intersection (bool): whether to perform intersection or union (default)
-            fill_perfdata (bool): whether to fill missing performance data with NaNs
+            fill_perfdata (bool): whether to fill missing performance data with NaNs. Filled rows get the node's name in "name" and True in the "_filled" column.
             disable_tqdm (bool): whether to display tqdm progress bar
 
         Returns:
@@ -817,7 +817,7 @@ class Thicket(GraphFrame):
             calltree (str): calltree to use -> "union" or "intersection"
 
         Keyword Arguments:
-            fill_perfdata (bool): (if axis="index") Whether to fill missing performance data with NaNs
+            fill_perfdata (bool): (if axis="index") Whether to fill missing performance data with NaNs. Filled rows get the node's name in "name" and True in the "_filled" column.
             headers (list): (if axis="columns") List of headers to use for the new columnar multi-index
             metadata_key (str): (if axis="columns") Name of the column from the metadata tables to replace the 'profile'
                 index. If no argument is provided, it is assumed that there is no profile-wise
@@ -1179,6 +1179,9 @@ class Thicket(GraphFrame):
                 # when min_count=1, sum([NaN, NaN)] = NaN
                 # when min_count=0, sum([NaN, NaN)] = 0
                 agg_dict[col] = lambda x: x.sum(min_count=1)
+            elif col == FILLED_COLUMN:
+                # A merged row exists in the profile if any of its parts did.
+                agg_dict[col] = lambda x: x.fillna(False).astype(bool).all()
             else:
                 agg_dict[col] = lambda x: x.iloc[0]
 
@@ -1405,7 +1408,7 @@ class Thicket(GraphFrame):
             ]
             slice_df = self.dataframe.loc[:, df_cols]
             # _fill_perfdata to make sure number of nodes in df == graph
-            slice_df = _fill_perfdata(slice_df)
+            slice_df = _fill_perfdata(slice_df, mark_filled=False)
             slice_df = (
                 slice_df.loc[(slice(None),) + indices, :]
                 .reset_index()
@@ -1622,13 +1625,21 @@ class Thicket(GraphFrame):
             tkc = tkc.squash()
             return tkc
         else:
-            # Check for padded perfdata
-            if self.dataframe["name"].isna().any():
-                # Rows that didn't exist contain a missing value in the name column.
-                query = Query().match(".", lambda df: df["name"].notna().all())
-            else:
-                # If perfdata not padded
-                query = Query().match(".", lambda df: len(df) == len(self.profile))
+            n_profiles = len(self.profile)
+            has_marker = FILLED_COLUMN in self.dataframe.columns
+
+            def _in_all_profiles(df):
+                # Without fill_perfdata, a node missing from a profile has no row.
+                if len(df) != n_profiles:
+                    return False
+                # With fill_perfdata, it has a row marked as filled.
+                if has_marker:
+                    return not _filled_mask(df).any()
+                # Thickets filled by older versions marked these rows by leaving
+                # "name" missing.
+                return df["name"].notna().all()
+
+            query = Query().match(".", _in_all_profiles)
 
         intersected_th = self.query(query)
 
@@ -2049,6 +2060,8 @@ class Thicket(GraphFrame):
             index=pd.MultiIndex.from_product(new_idx, names=idx_levels)
         )
         new_node_df["name"] = attrs["name"]
+        if FILLED_COLUMN in self.dataframe.columns:
+            new_node_df[FILLED_COLUMN] = False
         self.dataframe = pd.concat([self.dataframe, new_node_df])
 
         # statsframe.dataframe

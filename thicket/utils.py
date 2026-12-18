@@ -261,17 +261,48 @@ def validate_nodes(tk):
         )
 
 
-def _fill_perfdata(df):
+#: Boolean column marking rows that were created by _fill_perfdata, i.e. a node that
+#: does not exist in that profile. Missing values in this column mean "not filled".
+FILLED_COLUMN = "_filled"
+
+
+def _name_column_key(df):
+    """Return the key of the node-name column in df, or None if there isn't one.
+
+    Handles both the flat ("name") and the MultiIndex (("name", "")) column layouts.
+    """
+    key = ("name", "") if isinstance(df.columns, pd.MultiIndex) else "name"
+    return key if key in df.columns else None
+
+
+def _filled_mask(df):
+    """Return a boolean Series marking rows created by _fill_perfdata.
+
+    Rows from thickets that were never filled have no marker, which counts as False.
+    """
+    if FILLED_COLUMN not in df.columns:
+        return pd.Series(False, index=df.index)
+    return df[FILLED_COLUMN].fillna(False).astype(bool)
+
+
+def _fill_perfdata(df, mark_filled=True):
     """Create full index for DataFrame and fill created rows with missing values (NaN).
+
+    The 'name' column is the exception: it is filled with the node's name, since the
+    name of a node does not depend on the profile. Filled rows are recorded in the
+    FILLED_COLUMN column instead.
 
     Arguments:
         df (DataFrame): DataFrame to fill missing rows in
+        mark_filled (bool): whether to record filled rows in FILLED_COLUMN
 
     Returns:
         (DataFrame): filled DataFrame
     """
     new_df = df.copy(deep=True)
     try:
+        # Rows filled by an earlier _fill_perfdata stay marked.
+        prev_filled = _filled_mask(new_df)
         # Value used to fill new rows
         fill_value = np.nan
         # Fill missing rows in dataframe with NaN's. String columns keep their
@@ -280,6 +311,18 @@ def _fill_perfdata(df):
             pd.MultiIndex.from_product(new_df.index.levels),
             fill_value=fill_value,
         )
+        # The node name is known for every row, filled or not.
+        name_key = _name_column_key(new_df)
+        if name_key is not None:
+            new_df[name_key] = [
+                n.frame["name"] for n in new_df.index.get_level_values("node")
+            ]
+        if mark_filled:
+            filled = ~new_df.index.isin(df.index) | prev_filled.reindex(
+                new_df.index, fill_value=False
+            ).to_numpy(dtype=bool)
+            if filled.any() or FILLED_COLUMN in new_df.columns:
+                new_df[FILLED_COLUMN] = filled
     except ValueError as e:
         estr = str(e)
         if estr == "cannot handle a non-unique multi-index!":

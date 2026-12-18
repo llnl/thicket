@@ -15,6 +15,8 @@ from .utils import (
     verify_sorted_profile,
     verify_thicket_structures,
     _fill_perfdata,
+    _filled_mask,
+    FILLED_COLUMN,
 )
 
 
@@ -355,7 +357,7 @@ class Ensemble:
         Arguments:
             thickets (list): list of Thicket objects
             from_statsframes (bool): Whether this method was invoked from from_statsframes
-            fill_perfdata (bool): whether to fill missing performance data with NaNs
+            fill_perfdata (bool): whether to fill missing performance data with NaNs. Filled rows get the node's name in "name" and True in the "_filled" column.
             disable_tqdm (bool): whether to disable tqdm progress bar
 
         Returns:
@@ -403,6 +405,10 @@ class Ensemble:
 
         # Validate unify_df before next operation
         validate_dataframe(unify_df)
+
+        # Thickets that were never filled have no marker; count their rows as not filled.
+        if FILLED_COLUMN in unify_df.columns:
+            unify_df[FILLED_COLUMN] = _filled_mask(unify_df)
 
         # Insert missing rows in dataframe
         if fill_perfdata:
