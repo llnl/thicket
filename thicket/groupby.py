@@ -3,6 +3,7 @@
 #
 # SPDX-License-Identifier: MIT
 
+import functools
 from collections import defaultdict
 
 import pandas as pd
@@ -17,11 +18,22 @@ class GroupBy(dict):
         """Aggregate the Thickets' PerfData numerical columns in a GroupBy object.
 
         Arguments:
-            func (function, str, list or dict): See pandas.DataFrame.aggregate API.
-                Functions are passed to pandas as-is, so NumPy functions keep NumPy
-                semantics (e.g., np.var computes the population variance). Use a
-                pandas aggregation name (e.g., "var" or "std") for pandas semantics.
-                Output columns are named "<column>_<function name or string>".
+            func (function, str, list or dict): Aggregation(s) to apply, using the
+                same forms as pandas.DataFrame.aggregate: a function, a pandas
+                aggregation name (e.g., "mean", "median", "std", "var"), a list of
+                these, or a dict mapping column names to any of these. Pandas
+                aggregation names are recommended. Functions are passed to pandas
+                as-is, so NumPy functions keep NumPy semantics (e.g., np.var computes
+                the population variance) and are typically slower than the
+                equivalent name. Output columns are named
+                "<column>_<function name or string>".
+            disable_tqdm (bool): Disable the progress bar when concatenating.
+
+        Example:
+            >>> gb = tk.groupby("tuning")
+            >>> tk_agg = gb.agg("mean")
+            >>> tk_agg = gb.agg(["mean", "std"])
+            >>> tk_agg = gb.agg({"time (exc)": ["mean", "max"], "time": "median"})
 
         Returns:
             (Thicket): Aggregated Thicket object.
@@ -41,7 +53,7 @@ class GroupBy(dict):
 
         Arguments:
             tk (Thicket): Thicket object to aggregate.
-            func (dict): See agg()
+            func (function, str, list or dict): See agg()
 
         Returns:
             (Thicket): New Thicket object with aggregated attributes.
@@ -56,7 +68,14 @@ class GroupBy(dict):
 
         def _func_name(f):
             """Name used in output columns for an aggregation function or name."""
-            return f if isinstance(f, str) else f.__name__
+            if isinstance(f, str):
+                return f
+            if isinstance(f, functools.partial):
+                return _func_name(f.func)
+            name = getattr(f, "__name__", None)
+            if name is None:  # e.g., callable class instances
+                name = type(f).__name__
+            return name
 
         def _agg_rows(col_series):
             """Aggregate values in 'col_series' into a set to remove duplicates."""

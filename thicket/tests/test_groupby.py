@@ -3,7 +3,10 @@
 #
 # SPDX-License-Identifier: MIT
 
+import functools
+
 import numpy as np
+import pandas as pd
 import pytest
 
 from thicket import Thicket, EmptyMetadataTable
@@ -132,6 +135,26 @@ def test_aggregate(rajaperf_cuda_block128_1M_cali, intersection, fill_perfdata):
     )
     _check_values(tk_agg, sample_var)
     tk_agg = gb.agg(func=["mean", "var"], disable_tqdm=True)
+    _check_values(tk_agg, sample_var)
+
+    # A single pandas aggregation name
+    tk_agg = gb.agg("mean", disable_tqdm=True)
+    assert "Min time/rank_mean" in tk_agg.dataframe.columns
+    assert "Min time/rank_var" not in tk_agg.dataframe.columns
+    tk_agg_np = gb.agg(np.mean, disable_tqdm=True)
+    num_cols = [c for c in tk_agg.dataframe.columns if c.endswith("_mean")]
+    assert num_cols == [c for c in tk_agg_np.dataframe.columns if c.endswith("_mean")]
+    pd.testing.assert_frame_equal(
+        tk_agg.dataframe[num_cols], tk_agg_np.dataframe[num_cols]
+    )
+
+    # aggregate_thicket accepts names too
+    for _tk in gb.values():
+        _tk_agg = gb.aggregate_thicket(_tk, "median")
+        assert "Min time/rank_median" in _tk_agg.dataframe.columns
+
+    # Mixed names and functions, including ones without a __name__
+    tk_agg = gb.agg(func=["mean", functools.partial(np.var, ddof=1)], disable_tqdm=True)
     _check_values(tk_agg, sample_var)
 
 
