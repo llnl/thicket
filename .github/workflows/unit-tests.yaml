@@ -37,6 +37,9 @@ jobs:
         # requirements.txt cannot be resolved against released hatchet versions
         python -m pip install git+https://github.com/LLNL/hatchet.git@develop
         pip install -r requirements.txt
+        # Optional Dependency for HDF Checkpointing
+        pip install tables
+        pip install pytest-cov
         python setup.py install
         python setup.py build_ext --inplace
         python -m pip list
@@ -63,4 +66,17 @@ jobs:
 
     - name: Basic Test with pytest
       run: |
-        PYTHONPATH=. $(which pytest)
+        PYTHONPATH=. $(which pytest) --cov=./ --cov-report=xml
+
+    - name: Upload coverage to Codecov
+      uses: codecov/codecov-action@v7
+      env:
+        CODECOV_TOKEN: ${{ secrets.THICKET_CODECOV_TOKEN }}
+      with:
+        env_vars: OS,PYTHON
+        files: ./coverage.xml
+        flags: unittests
+        verbose: true
+        # PRs from forks get no secrets, so they upload without a token, which
+        # Codecov can rate-limit. Don't fail those PRs over an upload error.
+        fail_ci_if_error: ${{ github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository }}
